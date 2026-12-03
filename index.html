@@ -172,7 +172,7 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
     <li>The first time you use it, the iPhone asks to let Drop connect to script.google.com. Tap <b>Always Allow</b>.</li>
   </ol>
   <div class="row"><button id="copyApi">Copy address</button><button id="copyKey">Copy key</button></div>
-  <p class="muted" style="margin:8px 0 0">Then Share → Drop sends anything: photos, files, links, text (up to 40 MB). If you ever press "Sign out all other devices", copy the new key into the shortcut.</p>
+  <p class="muted" style="margin:8px 0 0">Then Share → Drop sends anything: photos, files, links, text (up to 30 MB; bigger files go through the Drop app). If you ever press "Sign out all other devices", copy the new key into the shortcut.</p>
   <div class="row"><span class="sp"></span><button class="pri" id="iosClose">Done</button></div>
 </dialog>
 
@@ -226,7 +226,11 @@ function setMe(){ $('me').textContent = ME ? '· ' + ME : ''; }
 var HASH_KEY = null;
 function gotHash(h){
   var m = /(?:^|&|#)k=([a-f0-9]{64})/.exec(h || '');
-  if (m) HASH_KEY = m[1];
+  if (m) {
+    HASH_KEY = m[1];
+    // Take the key out of the address bar straight away, so it doesn't sit in history or get shared.
+    if (!IN_GAS) { try { history.replaceState(null, '', location.pathname + location.search); } catch(e){} }
+  }
   boot();
 }
 if (IN_GAS) google.script.url.getLocation(function(loc){ gotHash(loc.hash); });
@@ -409,7 +413,7 @@ function render(){
     }
     var del=el('button','bad','Delete'); del.onclick=function(){ removeItem(it); }; acts.appendChild(del);
     li.appendChild(acts);
-    if(got[it.id] && got[it.id].url && /^image\//.test(it.mime)){ var img=el('img','prev'); img.src=got[it.id].url; img.alt=it.name; li.appendChild(img); li.appendChild(el('div','meta', isTouch?'Press and hold the picture to save it to Photos.':'')); }
+    if(got[it.id] && got[it.id].url && PREVIEW_TYPE.test(it.mime||'')){ var img=el('img','prev'); img.src=got[it.id].url; img.alt=it.name; li.appendChild(img); li.appendChild(el('div','meta', isTouch?'Press and hold the picture to save it to Photos.':'')); }
     ul.appendChild(li);
   });
 }
@@ -454,6 +458,8 @@ $('wipe').onclick = function(){
 
 /* ---------- download ---------- */
 function b64ToBytes(b){ var s=atob(b), u=new Uint8Array(s.length); for(var i=0;i<s.length;i++) u[i]=s.charCodeAt(i); return u; }
+var SAFE_TYPE = /^(image\/(png|jpeg|gif|webp|avif|heic|heif)|video\/(mp4|quicktime|webm)|audio\/(mpeg|mp4|wav|aac|x-m4a)|application\/pdf|text\/plain)$/i;
+var PREVIEW_TYPE = /^image\/(png|jpeg|gif|webp|avif|heic|heif)$/i;
 function fetchItem(it){
   got[it.id]={p:0}; render();
   var parts=new Array(it.n), done=0, next=0;
@@ -464,7 +470,9 @@ function fetchItem(it){
   }
   var ws=[]; for(var w=0;w<Math.min(PARALLEL,it.n);w++) ws.push(worker());
   Promise.all(ws).then(function(){
-    var blob=new Blob(parts,{type:it.mime||'application/octet-stream'}), file;
+    // Only types that can't run code keep their real type; anything else (an .html or .svg someone
+    // sent, say) is saved as a plain file, so opening it can never act as a page on Drop's address.
+    var blob=new Blob(parts,{type: SAFE_TYPE.test(it.mime||'') ? it.mime : 'application/octet-stream'}), file;
     try{ file=new File([blob], it.name, {type:blob.type}); }catch(e){ file=blob; }
     got[it.id]={url:URL.createObjectURL(blob), file:file};
     render();
@@ -494,8 +502,8 @@ function sendFile(f){
     }
     var ws=[]; for(var w=0;w<Math.min(PARALLEL,n);w++) ws.push(worker());
     return Promise.all(ws).then(function(){ seen[id]=1; });
-  }).then(function(){ delete ups[tag]; renderUps(); toast('Sent '+name); refresh(); })
-    .catch(function(e){ delete ups[tag]; renderUps(); toast('Failed: '+msg(e)); refresh(); });
+  }).then(function(){ delete ups[tag]; renderUps(); toast('Sent '+name); refresh(); return true; })
+    .catch(function(e){ delete ups[tag]; renderUps(); toast('Failed: '+msg(e)); refresh(); return false; });
 }
 function sendFiles(list){ var arr=Array.prototype.slice.call(list||[]); if(!arr.length) return; var big=arr.filter(function(f){return f.size>300*1024*1024;}); if(big.length) toast(big[0].name+' is over 300 MB'); arr=arr.filter(function(f){return f.size<=300*1024*1024;}); return arr.reduce(function(p,f){ return p.then(function(){ return sendFile(f); }); }, Promise.resolve()); }
 
@@ -619,30 +627,42 @@ function copy(text){
 }
 
 /* ---------- things shared in from the Android share menu (the service worker parks them) ---------- */
+// Runs every time Drop opens, not only straight after a share, so anything that failed to send
+// (no signal, or shared before this device joined) is tried again. Each item leaves the phone's
+// holding area only once it has actually reached the shelf.
+var sharing = false;
 function takeShared(){
-  if (IN_GAS || !/[?&]shared=1/.test(location.search) || !('caches' in window)) return;
-  try { history.replaceState(null, '', location.pathname + location.hash); } catch(e){}
+  if (IN_GAS || sharing || !('caches' in window)) return;
+  if (/[?&]shared=1/.test(location.search)) { try { history.replaceState(null, '', location.pathname + location.hash); } catch(e){} }
+  sharing = true;
   caches.open('drop-share').then(function(c){
     return c.keys().then(function(keys){
       return Promise.all(keys.map(function(req){
         return c.match(req).then(function(res){
-          c.delete(req);
           if (!res) return null;
-          if (res.headers.get('x-text')) return res.text().then(function(t){ return {text:t}; });
-          return res.blob().then(function(b){ return {file: new File([b], decodeURIComponent(res.headers.get('x-name')||'shared'), {type: b.type})}; });
+          if (res.headers.get('x-text')) return res.text().then(function(t){ return {req:req, text:t}; });
+          return res.blob().then(function(b){ return {req:req, file: new File([b], decodeURIComponent(res.headers.get('x-name')||'shared'), {type: b.type})}; });
         });
       }));
+    }).then(function(got){
+      got = (got||[]).filter(Boolean);
+      if (!got.length) return;
+      toast('Sending what you shared…');
+      var failed = 0;
+      return got.reduce(function(p, g){
+        return p.then(function(){
+          var send = g.file ? sendFile(g.file)
+            : call('sendText', KEY, ME, g.text, ttl()).then(function(){ return true; }, function(e){ toast(msg(e)); return false; });
+          return send.then(function(ok){ if (ok) return c.delete(g.req); failed++; });
+        });
+      }, Promise.resolve()).then(function(){
+        if (failed) toast(failed + ' shared item' + (failed > 1 ? 's' : '') + ' not sent yet. Drop will try again next time it opens.');
+        else toast('Sent');
+        refresh();
+      });
     });
-  }).then(function(got){
-    got = (got||[]).filter(Boolean);
-    if (!got.length) return;
-    toast('Sending what you shared…');
-    var files = got.filter(function(g){return g.file;}).map(function(g){return g.file;});
-    var texts = got.filter(function(g){return g.text;}).map(function(g){return g.text;});
-    return sendFiles(files).then(function(){
-      return texts.reduce(function(p,t){ return p.then(function(){ return t.length > 1500 ? call('sendRich', KEY, ME, t, '', ttl()) : call('sendText', KEY, ME, t, ttl()); }); }, Promise.resolve());
-    }).then(function(){ if (texts.length) { toast('Sent'); refresh(); } });
-  }).catch(function(e){ toast('Could not send the shared item: '+msg(e)); });
+  }).catch(function(e){ toast('Could not send the shared item: '+msg(e)); })
+    .then(function(){ sharing = false; });
 }
 
 /* ---------- iPhone share menu (Shortcuts) ---------- */

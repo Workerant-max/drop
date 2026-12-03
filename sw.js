@@ -1,6 +1,6 @@
 // Drop service worker: keeps the app opening offline-fast and catches things shared to it
 // from the Android share menu (Web Share Target). Bump V on every release.
-var V = 'drop-v5';
+var V = 'drop-v6';
 var SHELL = ['./', './index.html', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', function (e) {
@@ -44,11 +44,16 @@ self.addEventListener('fetch', function (e) {
   }
 
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  // App files: network first so updates land, cache when offline.
-  e.respondWith(fetch(e.request).then(function (r) {
-    if (r.ok) { var copy = r.clone(); caches.open(V).then(function (c) { c.put(e.request, copy); }); }
-    return r;
-  }).catch(function () {
-    return caches.match(e.request, { ignoreSearch: true }).then(function (m) { return m || caches.match('./index.html'); });
+  // App files: open instantly from the phone's own copy, and fetch a fresh copy in the background
+  // for next time (so an update shows on the open after it lands).
+  e.respondWith(caches.open(V).then(function (c) {
+    return c.match(e.request, { ignoreSearch: true }).then(function (hit) {
+      var fresh = fetch(e.request).then(function (r) {
+        if (r.ok) c.put(e.request, r.clone());
+        return r;
+      }).catch(function () { return hit || c.match('./index.html'); });
+      if (hit) { e.waitUntil(fresh.then(function () {}, function () {})); return hit; }
+      return fresh;
+    });
   }));
 });

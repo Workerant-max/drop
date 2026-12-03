@@ -178,7 +178,6 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
 
 <div id="toast"></div>
 
-<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 <script>
 (function(){
 var CHUNK = 3 * 1024 * 1024, PARALLEL = 3, POLL_MS = 12000;
@@ -186,7 +185,7 @@ var CHUNK = 3 * 1024 * 1024, PARALLEL = 3, POLL_MS = 12000;
 var API_URL = 'https://script.google.com/macros/s/AKfycbwVj0OwAM3aQPiQrPNFNptkhdZt2i4u5Cqohy6KAcwsA3rPTkJ0FOigwA3dZKPMTmNhNg/exec';
 var IN_GAS = !!(window.google && google.script && google.script.run);
 var ARGS = { status:[], claim:[], hello:['k','dev','name'], makePairCode:['k'], redeemPairCode:['code'], rotateKey:['k'],
-  list:['k','dev','name'], devices:['k'], forgetDevice:['k','dev'], sendRich:['k','from','text','html','ttl'], getText:['k','id'],
+  list:['k','dev','name'], sync:['k','dev','name'], devices:['k'], forgetDevice:['k','dev'], sendRich:['k','from','text','html','ttl'], getText:['k','id'],
   sendText:['k','from','text','ttl'], beginFile:['k','from','name','mime','size','n','ttl'], putChunk:['k','id','i','data'],
   getChunk:['k','id','i'], remove:['k','id'], removeAll:['k'] };
 var store = {
@@ -231,11 +230,20 @@ function gotHash(h){
   boot();
 }
 if (IN_GAS) google.script.url.getLocation(function(loc){ gotHash(loc.hash); });
-else gotHash(location.hash);
+else setTimeout(function(){ gotHash(location.hash); }, 0);   // after the rest of this script has run
 
 // Try the key this device saved, then the one in the link it was opened from
 // (a home-screen bookmark keeps the link, so it survives the browser clearing storage).
 function boot(){
+  // Already joined and named: open straight away from the saved shelf; the server is checked in the background.
+  if (KEY && ME) {
+    APP_URL = IN_GAS ? '' : location.origin + location.pathname;
+    start();
+    var k0 = KEY;
+    call('hello', KEY, DEV, ME).then(function(h){ if (IN_GAS) APP_URL = h.url; })
+      .catch(function(e){ if (noKey(e)) keyFailed(k0); });
+    return;
+  }
   var tries = [KEY, HASH_KEY].filter(function(k,i,a){ return k && a.indexOf(k)===i; });
   if (!tries.length) return setup();
   (function attempt(i){
@@ -281,8 +289,29 @@ function naming(){
 function setName(n){
   n=String(n||'').trim().slice(0,30); if(!n) return;
   ME=n; store.set('drop.me',n); setMe();
-  call('hello', KEY, DEV, ME).then(loadDevices).catch(function(){});
+  call('hello', KEY, DEV, ME).then(function(){ refresh(); }).catch(function(){});
   start();
+}
+
+// The server refused this key. Another tab or a home-screen link may hold a newer one
+// (after "Sign out all other devices"), so try those before signing this device out.
+function keyFailed(failed){
+  var saved = store.get('drop.key');
+  if (saved && saved !== failed) { KEY = saved; return refresh(); }
+  if (HASH_KEY && HASH_KEY !== failed) { KEY = HASH_KEY; HASH_KEY = null; store.set('drop.key', KEY); return refresh(); }
+  if (store.get('drop.key') === failed) store.del('drop.key');
+  store.del('drop.cache');
+  KEY = null; items = []; clearInterval(pollTimer);
+  setup('This device was signed out. Join it again.');
+}
+
+function readCache(){
+  try {
+    var c = JSON.parse(store.get('drop.cache') || 'null'), now = Date.now();
+    if (!c || !c.items) return null;
+    c.items = c.items.filter(function(it){ return it.expires > now; });
+    return c;
+  } catch(e) { return null; }
 }
 $('nameOk').onclick = function(){ setName($('nameIn').value); };
 $('me').onclick = function(){ if(KEY) naming(); };
@@ -291,6 +320,8 @@ function start(){
   show('main'); setMe();
   var t = store.get('drop.ttl'); if (t) $('ttl').value = t;
   if (isTouch) Array.prototype.forEach.call(document.querySelectorAll('.hide-touch'),function(e){e.textContent='Photos, videos, PDFs, anything up to 300 MB';});
+  var c = readCache();
+  if (c) { items = c.items; DEVICES = c.devices || []; items.forEach(function(it){ seen[it.id]=1; }); firstLoad = false; render(); renderDevices(); }
   refresh();
   takeShared();
   clearInterval(pollTimer);
@@ -300,15 +331,23 @@ document.addEventListener('visibilitychange', function(){ if(document.visibility
 $('ttl').onchange = function(){ store.set('drop.ttl', this.value); };
 
 /* ---------- shelf ---------- */
-var refreshes = 0;
+var OPEN = {}, lastShown = '', lastDrawn = 0;
 function refresh(){
-  if (refreshes++ % 5 === 0) loadDevices();
-  return call('list', KEY, DEV, ME).then(function(list){
+  if (!KEY) return Promise.resolve();
+  var used = KEY;
+  return call('sync', KEY, DEV, ME).then(function(r){
+    var list = r.items || [];
     list.forEach(function(it){ if(!firstLoad && !seen[it.id] && it.from!==ME && it.done) it._new = true; seen[it.id]=1; });
     var fresh = list.some(function(i){return i._new;});
-    items = list; firstLoad = false; render();
+    var sig = JSON.stringify(list.map(function(i){ return [i.id, i.done, i.expires]; }));
+    items = list; firstLoad = false;
+    // Only redraw when something changed (or once a minute for the "x min ago" labels),
+    // so open items stay open and selected text stays selected.
+    if (sig !== lastShown || fresh || Date.now() - lastDrawn > 60000) { render(); lastShown = sig; lastDrawn = Date.now(); }
+    DEVICES = r.devices || []; renderDevices();
+    store.set('drop.cache', JSON.stringify({ items: list.map(function(i){ var c = {}; for (var k in i) if (k !== '_new') c[k] = i[k]; return c; }), devices: DEVICES }));
     if (fresh) toast('New item on the shelf');
-  }).catch(function(e){ if(noKey(e)){ KEY=null; store.del('drop.key'); setup('This device was signed out. Join it again.'); } });
+  }).catch(function(e){ if(noKey(e)) keyFailed(used); });
 }
 
 function ago(t){ var s=(Date.now()-t)/1000; if(s<60) return 'just now'; if(s<3600) return Math.floor(s/60)+' min ago'; if(s<86400) return Math.floor(s/3600)+' h ago'; return Math.floor(s/86400)+' d ago'; }
@@ -334,10 +373,10 @@ function render(){
     if(it.kind==='text'){
       full = (it.rich||it.long) ? needBody(it) : {text:it.text, html:''};
       if(full && full.html){
-        var rc=el('div','rich'+(it._open?' open':'')); rc.innerHTML=cleanHtml(full.html); body.appendChild(rc);
+        var rc=el('div','rich'+(OPEN[it.id]?' open':'')); rc.innerHTML=cleanHtml(full.html); body.appendChild(rc);
       } else {
         var t0=(full && full.text!=null) ? full.text : it.text, tx=el('div','text');
-        linkify(tx, t0.length>600 && !it._open ? t0.slice(0,600)+'…' : t0); body.appendChild(tx);
+        linkify(tx, t0.length>600 && !OPEN[it.id] ? t0.slice(0,600)+'…' : t0); body.appendChild(tx);
       }
     }
     else body.appendChild(el('div','name',it.name));
@@ -356,7 +395,7 @@ function render(){
       };
       acts.appendChild(cp);
       if(ready && full.html){ var cpp=el('button',null,'Copy plain'); cpp.onclick=function(){ copy(full.text).then(function(ok){ toast(ok?'Copied as plain text':'Copy failed'); }); }; acts.appendChild(cpp); }
-      if(ready && !it._open && (full.html ? full.text.length>250 : full.text.length>600)){ var more=el('button',null,'Show all'); more.onclick=function(){ it._open=true; render(); }; acts.appendChild(more); }
+      if(ready && !OPEN[it.id] && (full.html ? full.text.length>250 : full.text.length>600)){ var more=el('button',null,'Show all'); more.onclick=function(){ OPEN[it.id]=true; render(); }; acts.appendChild(more); }
     } else if(it.done){
       var g=got[it.id];
       if(g && g.url){
@@ -613,9 +652,22 @@ $('copyApi').onclick = function(){ copy(API_URL).then(function(ok){ toast(ok?'Ad
 $('copyKey').onclick = function(){ copy(KEY).then(function(ok){ toast(ok?'Key copied. Paste it into the shortcut only.':'Copy failed'); }); };
 
 /* ---------- devices ---------- */
+// The QR library is only fetched when it's needed (it used to load on every open), and its
+// integrity hash means a tampered copy from the CDN is refused.
+function loadQR(){
+  if (window.QRCode) return Promise.resolve();
+  return new Promise(function(res, rej){
+    var s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js';
+    s.integrity = 'sha512-CNgIRecGo7nphbeZ04Sc13ka07paqdeTu0WR1IM4kNcpmBAUSHSQX0FslNhTDadL4O5SAGapGt4FodqL8My0mA==';
+    s.crossOrigin = 'anonymous'; s.referrerPolicy = 'no-referrer';
+    s.onload = res; s.onerror = rej; document.head.appendChild(s);
+  });
+}
 $('addDev').onclick=function(){
-  var link = APP_URL + '#k=' + KEY, q=$('qr'); q.innerHTML=''; $('pcode').textContent='······';
-  try{ new QRCode(q,{text:link,width:220,height:220,correctLevel:QRCode.CorrectLevel.M}); }catch(e){ q.textContent='QR unavailable. Use the code.'; }
+  var link = (APP_URL || (IN_GAS ? '' : location.origin + location.pathname)) + '#k=' + KEY, q=$('qr'); q.innerHTML='Loading QR…'; $('pcode').textContent='······';
+  loadQR().then(function(){ q.innerHTML=''; new QRCode(q,{text:link,width:220,height:220,correctLevel:QRCode.CorrectLevel.M}); })
+    .catch(function(){ q.textContent='QR unavailable. Use the code.'; });
   $('dlg').showModal();
   call('makePairCode', KEY).then(function(c){ $('pcode').textContent=c; }).catch(function(e){ $('pcode').textContent='—'; toast(msg(e)); });
   $('copyLink').onclick=function(){ copy(link).then(function(ok){ toast(ok?'Setup link copied. Only open it on your own devices.':'Copy failed'); }); };
@@ -623,7 +675,9 @@ $('addDev').onclick=function(){
 $('dlgClose').onclick=function(){ $('dlg').close(); };
 $('leave').onclick=function(){
   if(!confirm('Remove this device from Drop? You can join it again with a code.')) return;
-  store.del('drop.key'); KEY=null; clearInterval(pollTimer); setup();
+  var k = KEY;
+  call('forgetDevice', k, DEV).catch(function(){});   // also take it off the device list
+  store.del('drop.key'); store.del('drop.cache'); KEY=null; items=[]; clearInterval(pollTimer); setup();
 };
 $('rotate').onclick=function(){
   if(!confirm('Sign out every other device? Each one will need a new code to join again.')) return;

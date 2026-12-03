@@ -162,16 +162,13 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
   <ol style="padding-left:18px;margin:8px 0;font-size:14px">
     <li>Open <b>Shortcuts</b>, tap <b>+</b>, and name it <b>Drop</b>.</li>
     <li>Open the shortcut's details (the <b>ⓘ</b> button, or tap its name, then <b>Details</b>) and turn on <b>Show in Share Sheet</b>. Where it says "If there's no input", choose <b>Get Clipboard</b>.</li>
-    <li>Add <b>Repeat with Each</b> and set it to <b>Shortcut Input</b>.</li>
-    <li>Inside the repeat, add <b>Base64 Encode</b> for <b>Repeat Item</b>. Tap the arrow to show more and set Line Breaks to <b>None</b>.</li>
-    <li>Still inside, add <b>Get Contents of URL</b>. Paste the <b>address</b> below as the URL. Tap the arrow to show more: set Method to <b>POST</b> and Request Body to <b>JSON</b>, then add these six <b>Text</b> fields:
-      <br><code>a</code> = <code>share</code>
+    <li>From the Search bar at the bottom, add <b>Base64 Encode</b>. It should say Encode <b>Shortcut Input</b>. Tap its <b>›</b> and set Line Breaks to <b>None</b>.</li>
+    <li>Add <b>Get Contents of URL</b>. Tap <b>URL</b> and paste the <b>address</b> below. Tap its <b>›</b>: Method <b>POST</b>, Request Body <b>JSON</b>. Then tap <b>Add new field</b> → <b>Text</b> three times:
       <br><code>k</code> = paste the <b>key</b>
-      <br><code>from</code> = <code>iPhone</code>
-      <br><code>name</code> = <b>Repeat Item</b>, then tap it and choose <b>Name</b>
-      <br><code>ext</code> = <b>Repeat Item</b>, then tap it and choose <b>File Extension</b>
-      <br><code>data</code> = <b>Base64 Encoded</b></li>
-    <li>Still inside, add <b>Show Notification</b> and put <b>Contents of URL</b> in it.</li>
+      <br><code>data</code> = tap the box, then <b>Base64 Encoded</b> above the keyboard
+      <br><code>name</code> = tap the box, then <b>Shortcut Input</b> above the keyboard, tap that bubble and choose <b>Name</b></li>
+    <li>Add <b>Show Notification</b> and put <b>Contents of URL</b> in it.</li>
+    <li>Share one thing at a time (one photo, one file, one link).</li>
     <li>The first time you use it, the iPhone asks to let Drop connect to script.google.com. Tap <b>Always Allow</b>.</li>
   </ol>
   <div class="row"><button id="copyApi">Copy address</button><button id="copyKey">Copy key</button></div>

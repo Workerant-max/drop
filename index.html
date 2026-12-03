@@ -161,16 +161,18 @@ dialog::backdrop{background:rgba(0,0,0,.45)}
   <p class="muted" style="margin:6px 0">Do this on the iPhone, once. You build it in Apple's Shortcuts app.</p>
   <ol style="padding-left:18px;margin:8px 0;font-size:14px">
     <li>Open <b>Shortcuts</b>, tap <b>+</b>, and name it <b>Drop</b>.</li>
-    <li>Tap the <b>ⓘ</b> button and turn on <b>Show in Share Sheet</b>.</li>
+    <li>Open the shortcut's details (the <b>ⓘ</b> button, or tap its name, then <b>Details</b>) and turn on <b>Show in Share Sheet</b>. Where it says "If there's no input", choose <b>Get Clipboard</b>.</li>
     <li>Add <b>Repeat with Each</b> and set it to <b>Shortcut Input</b>.</li>
-    <li>Inside the repeat, add <b>Base64 Encode</b> for <b>Repeat Item</b>. Under <b>Show More</b>, set Line Breaks to <b>None</b>.</li>
-    <li>Still inside, add <b>Get Contents of URL</b>. Paste the <b>address</b> below as the URL. Tap <b>Show More</b>: set Method to <b>POST</b> and Request Body to <b>JSON</b>, then add these five Text fields:
+    <li>Inside the repeat, add <b>Base64 Encode</b> for <b>Repeat Item</b>. Tap the arrow to show more and set Line Breaks to <b>None</b>.</li>
+    <li>Still inside, add <b>Get Contents of URL</b>. Paste the <b>address</b> below as the URL. Tap the arrow to show more: set Method to <b>POST</b> and Request Body to <b>JSON</b>, then add these six <b>Text</b> fields:
       <br><code>a</code> = <code>share</code>
       <br><code>k</code> = paste the <b>key</b>
       <br><code>from</code> = <code>iPhone</code>
-      <br><code>name</code> = Repeat Item, then tap it and choose <b>Name</b>
+      <br><code>name</code> = <b>Repeat Item</b>, then tap it and choose <b>Name</b>
+      <br><code>ext</code> = <b>Repeat Item</b>, then tap it and choose <b>File Extension</b>
       <br><code>data</code> = <b>Base64 Encoded</b></li>
     <li>Still inside, add <b>Show Notification</b> and put <b>Contents of URL</b> in it.</li>
+    <li>The first time you use it, the iPhone asks to let Drop connect to script.google.com. Tap <b>Always Allow</b>.</li>
   </ol>
   <div class="row"><button id="copyApi">Copy address</button><button id="copyKey">Copy key</button></div>
   <p class="muted" style="margin:8px 0 0">Then Share → Drop sends anything: photos, files, links, text (up to 40 MB). If you ever press "Sign out all other devices", copy the new key into the shortcut.</p>
